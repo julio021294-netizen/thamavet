@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ThamaVet — Agendamento e Prontuário</title>
+  <meta name="description" content="Sistema web de agendamento e prontuário eletrônico para clínica veterinária de pequeno porte.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <div id="app" v-cloak>
+    <div v-if="!ready" class="boot"><p>Carregando ThamaVet…</p></div>
+
+    <div v-else-if="auth.needed" class="authscreen">
+      <div class="authcard">
+        <div class="authcard__brand"><span class="brand__mark" aria-hidden="true"><svg viewBox="0 0 32 32" width="22" height="22"><circle cx="9" cy="11" r="3"></circle><circle cx="16" cy="8" r="3"></circle><circle cx="23" cy="11" r="3"></circle><circle cx="26" cy="18" r="2.4"></circle><path d="M16 14c-4 0-7 3-7 6.5C9 24 12 25 16 25s7-1 7-4.5C23 17 20 14 16 14z"></path></svg></span><strong>ThamaVet</strong></div>
+        <h1 class="authcard__title">{{ auth.modo==='cadastro' ? 'Criar conta' : 'Entrar' }}</h1>
+        <p class="authcard__sub">Gestão veterinária na nuvem</p>
+        <div class="field"><label for="au-email">E-mail</label><input id="au-email" type="email" v-model.trim="auth.email" @keyup.enter="entrar" placeholder="voce@email.com"></div>
+        <div class="field"><label for="au-senha">Senha</label><input id="au-senha" type="password" v-model="auth.senha" @keyup.enter="entrar" placeholder="sua senha"></div>
+        <p v-if="auth.erro" class="alert alert--erro">{{ auth.erro }}</p>
+        <button class="btn btn--primary" :disabled="auth.carregando" @click="entrar">{{ auth.carregando ? 'Aguarde…' : (auth.modo==='cadastro' ? 'Criar conta' : 'Entrar') }}</button>
+        <p class="authcard__toggle"><a href="#" @click.prevent="auth.modo = (auth.modo==='cadastro' ? 'login' : 'cadastro'); auth.erro=''">{{ auth.modo==='cadastro' ? 'Já tenho conta — entrar' : 'Criar uma conta' }}</a></p>
+      </div>
+    </div>
+
+    <template v-else>
+    <header class="appbar">
+      <div class="appbar__inner">
+        <a class="brand" href="#" @click.prevent="view='inicio'; busca=''" aria-label="ThamaVet, ir para o início">
+          <span class="brand__mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" width="28" height="28">
+              <circle cx="9" cy="11" r="3"></circle><circle cx="16" cy="8" r="3"></circle>
+              <circle cx="23" cy="11" r="3"></circle><circle cx="26" cy="18" r="2.4"></circle>
+              <path d="M16 14c-4 0-7 3-7 6.5C9 24 12 25 16 25s7-1 7-4.5C23 17 20 14 16 14z"></path>
+            </svg>
+          </span>
+          <span class="brand__text"><strong>ThamaVet</strong><small>Gestão veterinária</small></span>
+        </a>
+
+        <div class="search">
+          <span aria-hidden="true">🔎</span>
+          <input v-model="busca" type="search" placeholder="Buscar animal ou tutor..." aria-label="Buscar animal ou tutor">
+        </div>
+
+        <nav class="nav" aria-label="Navegação principal">
+          <button v-for="tab in tabs" :key="tab.id" class="nav__item" :class="{ 'is-active': view===tab.id && !busca }"
+                  :aria-current="view===tab.id ? 'page' : null" @click="view=tab.id; busca=''">
+            <span aria-hidden="true" class="nav__icon">{{ tab.icon }}</span>{{ tab.label }}
+          </button>
+        </nav>
+        <div v-if="auth.cloud" class="userbox"><span class="userbox__mail">{{ auth.userEmail }}</span><button class="btn btn--ghost btn--sm" @click="sair">Sair</button></div>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <!-- ===== BUSCA GLOBAL ===== -->
+      <section v-if="resultadosBusca" aria-label="Resultados da busca">
+        <div class="page-head"><div><p class="eyebrow">Busca</p><h1>Resultados para “{{ busca }}”</h1></div></div>
+        <h2 class="sub-h">Animais ({{ resultadosBusca.animais.length }})</h2>
+        <div class="grid-cards">
+          <article v-for="a in resultadosBusca.animais" :key="a.id" class="card pet pet--btn" @click="abrirFicha(a)">
+            <span class="pet__icon" aria-hidden="true">{{ especieIcon(a.especie) }}</span>
+            <div class="pet__info"><h3>{{ a.nome }}</h3><p>{{ a.especie }} · {{ tutorDoAnimal(a).nome }}</p></div>
+          </article>
+          <p v-if="!resultadosBusca.animais.length" class="muted">Nenhum animal encontrado.</p>
+        </div>
+        <h2 class="sub-h">Tutores ({{ resultadosBusca.tutores.length }})</h2>
+        <div class="grid-cards">
+          <article v-for="t in resultadosBusca.tutores" :key="t.id" class="card person">
+            <div class="person__avatar" aria-hidden="true">{{ iniciais(t.nome) }}</div>
+            <div class="person__info"><h3>{{ t.nome }}</h3><p>{{ t.telefone }}</p></div>
+          </article>
+          <p v-if="!resultadosBusca.tutores.length" class="muted">Nenhum tutor encontrado.</p>
+        </div>
+      </section>
+
+      <template v-else>
+      <!-- ===== INÍCIO (dashboard) ===== -->
+      <section v-if="view==='inicio'" aria-labelledby="t-inicio">
+        <div class="page-head">
+          <div><p class="eyebrow">{{ hojeExtenso }}</p><h1 id="t-inicio">Painel da clínica</h1></div>
+          <button class="btn btn--accent" @click="view='consultas'">+ Nova consulta</button>
+        </div>
+
+        <div class="stats">
+          <article class="stat"><span class="stat__num">{{ atendimentosMes }}</span><span class="stat__label">Atendimentos no mês</span></article>
+          <article class="stat"><span class="stat__num">{{ animais.length }}</span><span class="stat__label">Animais</span></article>
+          <article class="stat" :class="{ 'stat--warn': vacinasAVencer.length }"><span class="stat__num">{{ vacinasAVencer.length }}</span><span class="stat__label">Vacinas a vencer</span></article>
+          <article class="stat stat--accent"><span class="stat__num">{{ proximaConsulta ? proximaConsulta.hora : '—' }}</span><span class="stat__label">Próxima consulta</span></article>
+        </div>
+
+        <div class="dash">
+          <section class="card panel panel--wide">
+            <h2 class="panel__title">💰 Financeiro do mês</h2>
+            <div class="fin-mini">
+              <div><span class="fin-mini__lab">Receita</span><span class="fin-mini__val is-in">{{ fmtMoeda(receitaMes) }}</span></div>
+              <div><span class="fin-mini__lab">Despesas</span><span class="fin-mini__val is-out">{{ fmtMoeda(despesaMes) }}</span></div>
+              <div><span class="fin-mini__lab">Saldo do mês</span><span class="fin-mini__val">{{ fmtMoeda(saldoMes) }}</span></div>
+              <div v-if="estoqueBaixo.length"><span class="fin-mini__lab">Estoque baixo</span><span class="fin-mini__val is-out">{{ estoqueBaixo.length }} item(ns)</span></div>
+            </div>
+          </section>
+          <section class="card panel">
+            <h2 class="panel__title">💉 Vacinas a vencer (30 dias)</h2>
+            <ul class="rows" v-if="vacinasAVencer.length">
+              <li v-for="v in vacinasAVencer" :key="v.id">
+                <div>
+                  <strong>{{ animais.find(a=>a.id===v.animalId).nome }}</strong> — {{ v.nome }}
+                  <span class="row-sub" :class="{ 'is-late': v.proximaDose < hojeISOattr }">prevista p/ {{ dataBR(v.proximaDose) }}</span>
+                </div>
+                <button class="btn btn--wa btn--sm" @click="lembreteVacina(v)">WhatsApp</button>
+              </li>
+            </ul>
+            <p v-else class="muted">Nenhuma vacina vencendo nos próximos 30 dias.</p>
+          </section>
+
+          <section class="card panel">
+            <h2 class="panel__title">🎂 Aniversariantes do mês</h2>
+            <ul class="rows" v-if="aniversariantes.length">
+              <li v-for="a in aniversariantes" :key="a.id">
+                <div><strong>{{ especieIcon(a.especie) }} {{ a.nome }}</strong> <span class="row-sub">{{ dataBR(a.nascimento).slice(0,5) }} · {{ tutorDoAnimal(a).nome }}</span></div>
+                <button class="btn btn--wa btn--sm" @click="lembreteAniversario(a)">Parabenizar</button>
+              </li>
+            </ul>
+            <p v-else class="muted">Sem aniversariantes neste mês.</p>
+          </section>
+
+          <section class="card panel panel--wide">
+            <h2 class="panel__title">📅 Agenda de hoje</h2>
+            <ul class="rows" v-if="consultasHoje.length">
+              <li v-for="c in consultasHoje" :key="c.id">
+                <div><strong>{{ c.hora }}</strong> · {{ especieIcon(animalDe(c).especie) }} {{ animalDe(c).nome }} <span class="row-sub">{{ c.motivo }} · {{ vetDe(c).nome }}</span></div>
+                <span class="badge" :class="statusClasse(c.status)">{{ c.status }}</span>
+              </li>
+            </ul>
+            <p v-else class="muted">Nenhuma consulta para hoje.</p>
+          </section>
+        </div>
+      </section>
+
+      <!-- ===== AGENDA ===== -->
+      <section v-else-if="view==='agenda'" aria-labelledby="t-agenda">
+        <div class="page-head"><div><p class="eyebrow">{{ hojeExtenso }}</p><h1 id="t-agenda">Agenda do dia</h1></div>
+          <button class="btn btn--accent" @click="view='consultas'">+ Nova consulta</button></div>
+        <div v-if="consultasHoje.length" class="rail">
+          <article v-for="c in consultasHoje" :key="c.id" class="slot" :class="{ 'slot--done': c.status==='Realizada' }">
+            <div class="slot__time"><span class="slot__hour">{{ c.hora }}</span><span class="slot__dot" aria-hidden="true"></span></div>
+            <div class="slot__card">
+              <div class="slot__top">
+                <button class="avatar avatar--btn" @click="abrirFicha(animalDe(c))" :aria-label="'Ficha de '+animalDe(c).nome">{{ especieIcon(animalDe(c).especie) }}</button>
+                <div><h3>{{ animalDe(c).nome }} <small>· {{ animalDe(c).especie }}</small></h3>
+                  <p class="slot__meta">Tutor: {{ tutorDoAnimal(animalDe(c)).nome }} · {{ vetDe(c).nome }}</p></div>
+                <span class="badge" :class="statusClasse(c.status)">{{ c.status }}</span>
+              </div>
+              <p class="slot__motivo">{{ c.motivo }}</p>
+              <div class="slot__actions">
+                <button class="btn btn--primary btn--sm" @click="abrirAtendimento(c)">Atender</button>
+                <button class="btn btn--ghost btn--sm" @click="abrirFicha(animalDe(c))">Ficha do animal</button>
+              </div>
+            </div>
+          </article>
+        </div>
+        <div v-else class="empty"><p class="empty__title">Nenhuma consulta marcada para hoje.</p>
+          <button class="btn btn--accent" @click="view='consultas'">Agendar consulta</button></div>
+      </section>
+
+      <!-- ===== ANIMAIS ===== -->
+      <section v-else-if="view==='animais'" aria-labelledby="t-animais">
+        <div class="page-head"><div><p class="eyebrow">Cadastro</p><h1 id="t-animais">Animais</h1></div></div>
+        <div class="cols">
+          <form class="card form" @submit.prevent="addAnimal">
+            <h2 class="form__title">Novo animal</h2>
+            <div class="field"><label for="an-nome">Nome</label><input id="an-nome" v-model.trim="formAnimal.nome" required placeholder="Ex.: Thor"></div>
+            <div class="field--row">
+              <div class="field"><label for="an-especie">Espécie</label>
+                <select id="an-especie" v-model="formAnimal.especie"><option>Cão</option><option>Gato</option><option>Ave</option><option>Roedor</option><option>Outro</option></select></div>
+              <div class="field"><label for="an-sexo">Sexo</label>
+                <select id="an-sexo" v-model="formAnimal.sexo"><option>Macho</option><option>Fêmea</option></select></div>
+            </div>
+            <div class="field--row">
+              <div class="field"><label for="an-raca">Raça</label><input id="an-raca" v-model.trim="formAnimal.raca" placeholder="Ex.: SRD"></div>
+              <div class="field"><label for="an-peso">Peso (kg)</label><input id="an-peso" type="number" step="0.1" v-model="formAnimal.peso" placeholder="0,0"></div>
+            </div>
+            <div class="field"><label for="an-nasc">Nascimento</label><input id="an-nasc" type="date" v-model="formAnimal.nascimento"></div>
+            <div class="field"><label for="an-tutor">Tutor responsável</label>
+              <select id="an-tutor" v-model="formAnimal.tutorId" required><option value="" disabled>Selecione o tutor</option>
+                <option v-for="t in tutores" :key="t.id" :value="t.id">{{ t.nome }}</option></select></div>
+            <button class="btn btn--primary" type="submit" :disabled="!tutores.length">Salvar animal</button>
+            <p v-if="!tutores.length" class="hint">Cadastre um tutor antes de adicionar um animal.</p>
+          </form>
+
+          <div class="list">
+            <p class="list__count">{{ animais.length }} cadastrados · toque para abrir a ficha</p>
+            <article v-for="a in animais" :key="a.id" class="card pet pet--btn" @click="abrirFicha(a)">
+              <span class="pet__icon" aria-hidden="true"><img v-if="a.foto" :src="a.foto" alt="">{{ a.foto ? '' : especieIcon(a.especie) }}</span>
+              <div class="pet__info"><h3>{{ a.nome }}</h3>
+                <p>{{ a.especie }} · {{ a.raca || 'SRD' }} · {{ idade(a) }} · {{ a.peso ? a.peso+' kg' : 'peso n/i' }}</p>
+                <p class="pet__sub">Tutor: {{ tutorDoAnimal(a).nome }}</p></div>
+              <span class="pet__go" aria-hidden="true">›</span>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== TUTORES ===== -->
+      <section v-else-if="view==='tutores'" aria-labelledby="t-tutores">
+        <div class="page-head"><div><p class="eyebrow">Cadastro</p><h1 id="t-tutores">Tutores</h1></div></div>
+        <div class="cols">
+          <form class="card form" @submit.prevent="addTutor">
+            <h2 class="form__title">Novo tutor</h2>
+            <div class="field"><label for="tu-nome">Nome completo</label><input id="tu-nome" v-model.trim="formTutor.nome" required placeholder="Ex.: Mariana Lopes"></div>
+            <div class="field"><label for="tu-tel">Telefone (com DDD)</label><input id="tu-tel" v-model.trim="formTutor.telefone" required placeholder="67999990000"></div>
+            <div class="field"><label for="tu-email">E-mail <span class="opt">(opcional)</span></label><input id="tu-email" type="email" v-model.trim="formTutor.email" placeholder="nome@email.com"></div>
+            <button class="btn btn--primary" type="submit">Salvar tutor</button>
+          </form>
+          <div class="list">
+            <p class="list__count">{{ tutores.length }} cadastrados</p>
+            <article v-for="t in tutores" :key="t.id" class="card person">
+              <div class="person__avatar" aria-hidden="true">{{ iniciais(t.nome) }}</div>
+              <div class="person__info"><h3>{{ t.nome }}</h3><p>{{ t.telefone }}<template v-if="t.email"> · {{ t.email }}</template></p>
+                <p class="person__sub">{{ animaisDoTutor(t.id).length }} animal(is)</p></div>
+              <button class="btn btn--wa btn--sm" @click="whatsapp(t, 'Olá, '+t.nome+'! Aqui é da '+clinica.nome+'.')">WhatsApp</button>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== CONSULTAS ===== -->
+      <section v-else-if="view==='consultas'" aria-labelledby="t-consultas">
+        <div class="page-head"><div><p class="eyebrow">Agendamento</p><h1 id="t-consultas">Consultas</h1></div></div>
+        <div class="cols">
+          <form class="card form" @submit.prevent="addConsulta">
+            <h2 class="form__title">Nova consulta</h2>
+            <div class="field"><label for="co-animal">Animal</label>
+              <select id="co-animal" v-model="formConsulta.animalId" required><option value="" disabled>Selecione o animal</option>
+                <option v-for="a in animais" :key="a.id" :value="a.id">{{ a.nome }} ({{ a.especie }})</option></select></div>
+            <div class="field"><label for="co-vet">Veterinário(a)</label>
+              <select id="co-vet" v-model="formConsulta.vetId" required>
+                <option v-for="v in veterinarios" :key="v.id" :value="v.id">{{ v.nome }} — {{ v.especialidade }}</option></select></div>
+            <div class="field--row">
+              <div class="field"><label for="co-data">Data</label><input id="co-data" type="date" v-model="formConsulta.data" required></div>
+              <div class="field"><label for="co-hora">Horário</label><input id="co-hora" type="time" v-model="formConsulta.hora" step="1800" required></div>
+            </div>
+            <div class="field"><label for="co-motivo">Motivo</label><input id="co-motivo" v-model.trim="formConsulta.motivo" required placeholder="Ex.: Vacinação anual"></div>
+            <p v-if="erroConsulta" class="alert alert--erro" role="alert">{{ erroConsulta }}</p>
+            <button class="btn btn--primary" type="submit" :disabled="!animais.length">Agendar consulta</button>
+          </form>
+          <div class="list">
+            <p class="list__count">{{ consultasOrdenadas.length }} no total</p>
+            <article v-for="c in consultasOrdenadas" :key="c.id" class="card consulta">
+              <div class="consulta__date"><span class="consulta__dia">{{ diaCurto(c.data) }}</span><span class="consulta__hora">{{ c.hora }}</span></div>
+              <div class="consulta__info"><h3>{{ especieIcon(animalDe(c).especie) }} {{ animalDe(c).nome }}</h3>
+                <p>{{ c.motivo }} · {{ vetDe(c).nome }}</p><span class="badge" :class="statusClasse(c.status)">{{ c.status }}</span></div>
+              <button class="btn btn--primary btn--sm" @click="abrirAtendimento(c)">Atender</button>
+            </article>
+          </div>
+        </div>
+      </section>
+      <!-- ===== CATÁLOGO E ESTOQUE ===== -->
+      <section v-else-if="view==='catalogo'" aria-labelledby="t-catalogo">
+        <div class="page-head"><div><p class="eyebrow">Gestão</p><h1 id="t-catalogo">Catálogo e estoque</h1></div></div>
+        <div class="cols">
+          <form class="card form" @submit.prevent="addServico">
+            <h2 class="form__title">Novo item</h2>
+            <div class="field"><label for="sv-nome">Nome</label><input id="sv-nome" v-model.trim="formServico.nome" required placeholder="Ex.: Consulta clínica"></div>
+            <div class="field--row">
+              <div class="field"><label for="sv-tipo">Tipo</label><select id="sv-tipo" v-model="formServico.tipo"><option>Serviço</option><option>Produto</option></select></div>
+              <div class="field"><label for="sv-preco">Preço (R$)</label><input id="sv-preco" type="number" step="0.01" v-model="formServico.preco" required placeholder="0,00"></div>
+            </div>
+            <div class="field" v-if="formServico.tipo==='Produto'"><label for="sv-est">Estoque inicial</label><input id="sv-est" type="number" v-model="formServico.estoque" placeholder="0"></div>
+            <button class="btn btn--primary" type="submit">Salvar item</button>
+          </form>
+          <div class="list">
+            <p class="list__count">{{ servicos.length }} itens · <span v-if="estoqueBaixo.length" class="is-late">{{ estoqueBaixo.length }} com estoque baixo</span><span v-else>estoque ok</span></p>
+            <article v-for="s in servicos" :key="s.id" class="card cat">
+              <span class="cat__tag" :class="s.tipo==='Produto' ? 'cat__tag--prod' : 'cat__tag--serv'">{{ s.tipo }}</span>
+              <div class="cat__info"><h3>{{ s.nome }}</h3>
+                <p>{{ fmtMoeda(s.preco) }}<template v-if="s.tipo==='Produto'"> · estoque: <strong :class="{ 'is-late': s.estoque<=5 }">{{ s.estoque }}</strong></template></p></div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== FINANCEIRO ===== -->
+      <section v-else-if="view==='financeiro'" aria-labelledby="t-financeiro">
+        <div class="page-head"><div><p class="eyebrow">Gestão</p><h1 id="t-financeiro">Financeiro</h1></div></div>
+        <div class="stats">
+          <article class="stat stat--ok"><span class="stat__num">{{ fmtMoeda(receitaMes) }}</span><span class="stat__label">Receita do mês</span></article>
+          <article class="stat"><span class="stat__num">{{ fmtMoeda(despesaMes) }}</span><span class="stat__label">Despesas do mês</span></article>
+          <article class="stat" :class="saldoMes>=0 ? 'stat--accent' : 'stat--warn'"><span class="stat__num">{{ fmtMoeda(saldoMes) }}</span><span class="stat__label">Saldo do mês</span></article>
+        </div>
+        <div class="cols">
+          <form class="card form" @submit.prevent="addDespesa">
+            <h2 class="form__title">Nova despesa</h2>
+            <div class="field"><label for="dp-desc">Descrição</label><input id="dp-desc" v-model.trim="formDespesa.descricao" required placeholder="Ex.: Compra de ração"></div>
+            <div class="field--row">
+              <div class="field"><label for="dp-valor">Valor (R$)</label><input id="dp-valor" type="number" step="0.01" v-model="formDespesa.valor" required placeholder="0,00"></div>
+              <div class="field"><label for="dp-data">Data</label><input id="dp-data" type="date" v-model="formDespesa.data"></div>
+            </div>
+            <div class="field"><label for="dp-cat">Categoria</label><input id="dp-cat" v-model.trim="formDespesa.categoria" placeholder="Ex.: Estoque, Despesa fixa"></div>
+            <button class="btn btn--primary" type="submit">Lançar despesa</button>
+          </form>
+          <div class="list">
+            <p class="list__count">{{ lancamentos.length }} lançamentos</p>
+            <article v-for="l in lancamentosOrdenados" :key="l.id" class="card lanc">
+              <span class="lanc__ico" :class="l.tipo==='entrada' ? 'lanc__ico--in' : 'lanc__ico--out'">{{ l.tipo==='entrada' ? '↑' : '↓' }}</span>
+              <div class="lanc__info"><h3>{{ l.descricao }}</h3><p>{{ dataBR(l.data) }} · {{ l.categoria }}</p></div>
+              <span class="lanc__val" :class="l.tipo==='entrada' ? 'is-in' : 'is-out'">{{ l.tipo==='entrada' ? '+' : '−' }} {{ fmtMoeda(l.valor) }}</span>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== CONFIGURAÇÕES ===== -->
+      <section v-else-if="view==='config'" aria-labelledby="t-config">
+        <div class="page-head"><div><p class="eyebrow">Configurações</p><h1 id="t-config">Perfil da clínica</h1></div></div>
+        <div class="cols">
+          <form class="card form" @submit.prevent="persistir()">
+            <h2 class="form__title">Dados do estabelecimento</h2>
+            <p class="muted" style="margin-bottom:.8rem">Esses dados aparecem nos documentos e receitas geradas pelo ThamaVet.</p>
+            <div class="field"><label for="cf-nome">Nome da clínica / profissional</label><input id="cf-nome" v-model.trim="clinica.nome" placeholder="Ex.: Clínica Pet Vida"></div>
+            <div class="field"><label for="cf-end">Endereço</label><input id="cf-end" v-model.trim="clinica.endereco" placeholder="Rua, número — cidade/UF"></div>
+            <div class="field"><label for="cf-tel">Telefone</label><input id="cf-tel" v-model.trim="clinica.telefone" placeholder="(67) 3333-0000"></div>
+            <button class="btn btn--primary" type="submit">Salvar dados</button>
+          </form>
+          <div class="list">
+            <p class="list__count">Equipe veterinária</p>
+            <article v-for="v in veterinarios" :key="v.id" class="card person">
+              <div class="person__avatar" aria-hidden="true">{{ iniciais(v.nome) }}</div>
+              <div class="person__info"><h3>{{ v.nome }}</h3><p>{{ v.especialidade }} · {{ v.crmv }}</p></div>
+            </article>
+          </div>
+        </div>
+      </section>
+      </template>
+    </main>
+
+    <!-- ===== ATENDIMENTO (prontuário estruturado) ===== -->
+    <div v-if="atendimento.aberto" class="sheet" @click.self="fecharAtendimento">
+      <div class="sheet__box" role="dialog" aria-modal="true" aria-labelledby="at-title">
+        <header class="sheet__head">
+          <div><p class="eyebrow">Atendimento</p>
+            <h2 id="at-title">{{ especieIcon(animalDe(atendimento.consulta).especie) }} {{ animalDe(atendimento.consulta).nome }}</h2>
+            <p class="modal__sub">{{ dataBR(atendimento.consulta.data) }} · {{ vetDe(atendimento.consulta).nome }} · {{ atendimento.consulta.motivo }}</p></div>
+          <button class="modal__close" @click="fecharAtendimento" aria-label="Fechar">×</button>
+        </header>
+
+        <div class="field"><label for="at-queixa">Queixa principal</label><input id="at-queixa" v-model.trim="atendimento.consulta.prontuario.queixa" placeholder="Relato do tutor"></div>
+        <div class="field"><label for="at-anam">Anamnese</label><textarea id="at-anam" rows="2" v-model.trim="atendimento.consulta.prontuario.anamnese" placeholder="Histórico, alimentação, ambiente, sintomas..."></textarea></div>
+
+        <h3 class="hist__title">Exame físico</h3>
+        <div class="exame">
+          <div class="field"><label>Peso (kg)</label><input type="number" step="0.1" v-model="atendimento.consulta.prontuario.exame.peso"></div>
+          <div class="field"><label>Temp. (°C)</label><input type="number" step="0.1" v-model="atendimento.consulta.prontuario.exame.temp"></div>
+          <div class="field"><label>FC (bpm)</label><input v-model="atendimento.consulta.prontuario.exame.fc"></div>
+          <div class="field"><label>FR (mpm)</label><input v-model="atendimento.consulta.prontuario.exame.fr"></div>
+          <div class="field"><label>Mucosas</label><input v-model="atendimento.consulta.prontuario.exame.mucosas" placeholder="Normocoradas"></div>
+          <div class="field"><label>Hidratação</label><input v-model="atendimento.consulta.prontuario.exame.hidratacao" placeholder="Normohidratado"></div>
+        </div>
+
+        <div class="field"><label for="at-diag">Diagnóstico</label><input id="at-diag" v-model.trim="atendimento.consulta.prontuario.diagnostico" placeholder="Ex.: Otite externa"></div>
+        <div class="field"><label for="at-cond">Conduta / tratamento</label><textarea id="at-cond" rows="2" v-model.trim="atendimento.consulta.prontuario.conduta" placeholder="Procedimentos, orientações, retorno..."></textarea></div>
+
+        <h3 class="hist__title">Prescrição</h3>
+        <table class="presc" v-if="atendimento.consulta.prontuario.prescricao.length">
+          <thead><tr><th>Medicamento</th><th>Dose</th><th>Via</th><th>Frequência</th><th>Duração</th><th></th></tr></thead>
+          <tbody>
+            <tr v-for="(p,i) in atendimento.consulta.prontuario.prescricao" :key="i">
+              <td>{{ p.medicamento }}</td><td>{{ p.dose }}</td><td>{{ p.via }}</td><td>{{ p.frequencia }}</td><td>{{ p.duracao }}</td>
+              <td><button class="link-del" @click="removerMed(atendimento.consulta,i)" aria-label="Remover">×</button></td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="presc-add">
+          <input v-model.trim="novoMed.medicamento" placeholder="Medicamento">
+          <input v-model.trim="novoMed.dose" placeholder="Dose">
+          <select v-model="novoMed.via"><option>Oral</option><option>Subcutânea</option><option>Intramuscular</option><option>Tópica</option><option>Intravenosa</option></select>
+          <input v-model.trim="novoMed.frequencia" placeholder="Frequência">
+          <input v-model.trim="novoMed.duracao" placeholder="Duração">
+          <button class="btn btn--soft btn--sm" @click="addMed(atendimento.consulta)">+ Add</button>
+        </div>
+
+        <h3 class="hist__title">Cobrança</h3>
+        <table class="presc" v-if="atendimento.consulta.itens.length">
+          <thead><tr><th>Item</th><th>Qtd</th><th>Valor</th><th></th></tr></thead>
+          <tbody>
+            <tr v-for="(it,i) in atendimento.consulta.itens" :key="i">
+              <td>{{ it.nome }} <small>· {{ it.tipo }}</small></td><td>{{ it.qtd }}</td><td>{{ fmtMoeda(it.preco*it.qtd) }}</td>
+              <td><button class="link-del" @click="removerItem(atendimento.consulta,i)" aria-label="Remover">×</button></td>
+            </tr>
+            <tr class="presc__total"><td colspan="2"><strong>Total</strong></td><td><strong>{{ fmtMoeda(consultaTotal(atendimento.consulta)) }}</strong></td><td></td></tr>
+          </tbody>
+        </table>
+        <div class="presc-add presc-add--item">
+          <select v-model="itemSel.servicoId"><option value="" disabled>Serviço ou produto</option>
+            <option v-for="s in servicos" :key="s.id" :value="s.id">{{ s.nome }} — {{ fmtMoeda(s.preco) }}</option></select>
+          <input type="number" min="1" v-model="itemSel.qtd" aria-label="Quantidade">
+          <button class="btn btn--soft btn--sm" @click="addItem(atendimento.consulta)">+ Add</button>
+        </div>
+
+        <div class="sheet__actions">
+          <button class="btn btn--ghost" @click="imprimirReceita(atendimento.consulta)">Imprimir receita</button>
+          <button class="btn btn--primary" @click="salvarAtendimento">Salvar atendimento</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== FICHA DO ANIMAL ===== -->
+    <div v-if="ficha.aberta" class="sheet" @click.self="fecharFicha">
+      <div class="sheet__box" role="dialog" aria-modal="true" aria-labelledby="fi-title">
+        <header class="sheet__head">
+          <div class="fi-id">
+            <span class="fi-foto"><img v-if="ficha.animal.foto" :src="ficha.animal.foto" alt="">{{ ficha.animal.foto ? '' : especieIcon(ficha.animal.especie) }}</span>
+            <div><h2 id="fi-title">{{ ficha.animal.nome }}</h2>
+              <p class="modal__sub">{{ ficha.animal.especie }} · {{ ficha.animal.raca || 'SRD' }} · {{ ficha.animal.sexo }} · {{ idade(ficha.animal) }}</p>
+              <p class="modal__sub">Tutor: {{ tutorDoAnimal(ficha.animal).nome }}</p></div>
+          </div>
+          <button class="modal__close" @click="fecharFicha" aria-label="Fechar">×</button>
+        </header>
+
+        <div class="fi-actions">
+          <label class="btn btn--ghost btn--sm file-btn">📷 Foto<input type="file" accept="image/*" @change="onFoto($event, ficha.animal)" hidden></label>
+          <button class="btn btn--wa btn--sm" @click="whatsapp(tutorDoAnimal(ficha.animal), 'Olá, '+tutorDoAnimal(ficha.animal).nome+'! Aqui é da '+clinica.nome+', sobre o(a) '+ficha.animal.nome+'.')">WhatsApp do tutor</button>
+        </div>
+
+        <h3 class="hist__title">Evolução de peso</h3>
+        <div v-if="pesoPath(ficha.animal.id)" class="chart">
+          <svg viewBox="0 0 280 90" preserveAspectRatio="none" class="chart__svg">
+            <path :d="pesoPath(ficha.animal.id)" fill="none" stroke="#0f766e" stroke-width="2"/>
+          </svg>
+          <div class="chart__legend">
+            <span v-for="p in pesosDoAnimal(ficha.animal.id)" :key="p.data">{{ diaCurto(p.data) }} · <strong>{{ p.peso }}kg</strong></span>
+          </div>
+        </div>
+        <p v-else class="muted">Registre o peso em ao menos dois atendimentos para ver a evolução.</p>
+
+        <h3 class="hist__title">Carteira de vacinas</h3>
+        <ul class="rows">
+          <li v-for="v in vacinasDoAnimal(ficha.animal.id)" :key="v.id">
+            <div><strong>{{ v.nome }}</strong> <span class="row-sub">aplicada {{ dataBR(v.data) }} · lote {{ v.lote || '—' }}</span>
+              <span v-if="v.proximaDose" class="row-sub" :class="{ 'is-late': v.proximaDose < hojeISOattr }"> · próxima {{ dataBR(v.proximaDose) }}</span></div>
+          </li>
+          <li v-if="!vacinasDoAnimal(ficha.animal.id).length" class="hist__vazio">Nenhuma vacina registrada.</li>
+        </ul>
+        <div class="presc-add">
+          <input v-model.trim="formVacina.nome" placeholder="Vacina">
+          <input type="date" v-model="formVacina.data" aria-label="Data de aplicação">
+          <input v-model.trim="formVacina.lote" placeholder="Lote">
+          <input type="date" v-model="formVacina.proximaDose" aria-label="Próxima dose">
+          <button class="btn btn--soft btn--sm" @click="addVacina(ficha.animal)">+ Add</button>
+        </div>
+
+        <h3 class="hist__title">Histórico de atendimentos</h3>
+        <ul class="hist">
+          <li v-for="c in historicoConsultas(ficha.animal.id)" :key="c.id" class="hist--click" @click="fecharFicha(); abrirAtendimento(c)">
+            <span class="hist__data">{{ dataBR(c.data) }}</span>
+            <span class="hist__txt">{{ c.motivo }}<template v-if="c.prontuario.diagnostico"> — {{ c.prontuario.diagnostico }}</template></span>
+            <span class="badge" :class="statusClasse(c.status)">{{ c.status }}</span>
+          </li>
+          <li v-if="!historicoConsultas(ficha.animal.id).length" class="hist__vazio">Sem atendimentos.</li>
+        </ul>
+      </div>
+    </div>
+
+    <footer class="foot"><p>ThamaVet · Projeto Integrador de Tecnologia da Informação II — UFMS Digital</p></footer>
+    </template>
+  </div>
+
+  <script src="js/vue.global.prod.js"></script>
+  <script src="js/supabase.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/db.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
